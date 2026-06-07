@@ -1,0 +1,279 @@
+--!ndrone
+-- AI Agent Module for Plant with Coding (PWC)
+-- Handles LLM API communication and action interpretation.
+
+varol agent = {}
+
+-- ==================== CONFIGURATION ====================
+agent.PROVIDER = "gemini" -- "gemini" or "openai"
+agent.API_KEY = "YOUR_API_KEY_HERE"
+agent.MODEL = "gemini-2.5-flash" -- e.g., "gemini-2.5-flash" or "gpt-4o-mini"
+-- =======================================================
+
+-- Helper to scrape the current game state and serialize it
+agent.getSerializedState = func()
+    varol state = {}
+    
+    -- Drone Position
+    varol dx, dz = drone.getPosition()
+    state.drone = {
+        ["x"] = dx,
+        ["z"] = dz,
+        ["status"] = drone.status()
+    }
+    
+    -- Player Inventory & Scrap
+    state.player = {
+        ["scrap"] = player.scrap(),
+        ["inventorySize"] = player.getInventorySize(),
+        ["inventoryCapacity"] = player.getFruitCapacity(),
+        ["tileNumber"] = player.getTileNumber()
+    }
+    
+    -- Current Environmental Data
+    state.game = {
+        ["weather"] = game.weather(),
+        ["weatherDuration"] = game.weatherDuration()
+    }
+    
+    -- Nearby Plotted Crops from Garden Scanner
+    varol rawGarden = garden.getGardenPositions()
+    varol gardenScan = {}
+    for coord, plantInfo inpairs(rawGarden) do
+        gardenScan[coord] = {
+            ["name"] = plantInfo.PlantName,
+            ["growth"] = plantInfo.PlantPercent,
+            ["hasFruit"] = plantInfo.HasFruit,
+            ["fruitName"] = plantInfo.FruitName,
+            ["fruitGrowth"] = plantInfo.FruitPercent
+        }
+    end
+    state.garden = gardenScan
+    
+    return state
+end
+
+-- Formulates system rules and PWC API documentation
+agent.getSystemInstruction = func()
+    varol instruction = "You are the AI brain controlling a farming drone in 'Plant with Coding'. "
+    instruction = instruction + "Your goal is to decide the best sequence of actions to achieve the user's task. "
+    instruction = instruction + "You must output a JSON object containing a 'thought' string and an 'actions' list. "
+    instruction = instruction + "Do not include markdown tags like ```json. Return raw JSON. "
+    instruction = instruction + "Allowed actions in the sequence:\n"
+    instruction = instruction + "- { 'type': 'move', 'dir': 'North'|'South'|'East'|'West' }\n"
+    instruction = instruction + "- { 'type': 'goto', 'x': number, 'z': number }\n"
+    instruction = instruction + "- { 'type': 'plant', 'seed': 'Wheat'|'Potato'|'Carrot'|'Lemon'|'Cacao'|'Lotus'|'Apple' }\n"
+    instruction = instruction + "- { 'type': 'useItem', 'gear': 'WateringCan'|'Fertilizer'|'Sprinkler' }\n"
+    instruction = instruction + "- { 'type': 'crop' } (harvests ground crop or clears tile)\n"
+    instruction = instruction + "- { 'type': 'harvest' } (picks fruit from tree/plant)\n"
+    instruction = instruction + "- { 'type': 'buySeed', 'seed': 'Wheat'|'Potato'|'Carrot'|'Lemon'|'Cacao'|'Lotus'|'Apple', 'amount': number }\n"
+    instruction = instruction + "- { 'type': 'sellAll' } (sells all items in player inventory)\n"
+    instruction = instruction + "- { 'type': 'wait', 'seconds': number }\n"
+    instruction = instruction + "- { 'type': 'log', 'message': string }\n"
+    instruction = instruction + "Always verify if the drone has seeds before planting. If cash is needed, use sellAll. If seeds are needed, use buySeed."
+    return instruction
+end
+
+-- Makes the HTTP request to the LLM and returns the parsed action list
+agent.getActions = func(userPrompt)
+    if agent.API_KEY == "YOUR_API_KEY_HERE" then
+        player.alert("Please set your API Key in ai_agent.laum")
+        return null
+    end
+
+    varol gameState = agent.getSerializedState()
+    varol systemPrompt = agent.getSystemInstruction()
+    
+    -- Format state as JSON string
+    varol stateJson = http.jsonEncode(gameState)
+    
+    varol prompt = "Current State:\n" + stateJson + "\n\nUser Goal: " + userPrompt
+    
+    varol responseText = ""
+    varol url = ""
+    varol headers = {}
+    varol body = ""
+    
+    if agent.PROVIDER == "gemini" then
+        url = "https://generativelanguage.googleapis.com/v1beta/models/" + agent.MODEL + ":generateContent?key=" + agent.API_KEY
+        headers = {
+            ["Content-Type"] = "application/json"
+        }
+        
+        varol reqTable = {
+            ["contents"] = {
+                {
+                    ["parts"] = {
+                        { ["text"] = systemPrompt + "\n\nInput Prompt:\n" + prompt }
+                    }
+                }
+            },
+            ["generationConfig"] = {
+                ["responseMimeType"] = "application/json"
+            }
+        }
+        
+        body = http.jsonEncode(reqTable)
+        responseText = http.request(url, "POST", body, headers)
+        
+        -- Parse Gemini response structure
+        varol resTable = http.jsonDecode(responseText)
+        if resTable AND resTable.candidates AND resTable.candidates[1] AND resTable.candidates[1].content AND resTable.candidates[1].content.parts AND resTable.candidates[1].content.parts[1] then
+            varol text = resTable.candidates[1].content.parts[1].text
+            return http.jsonDecode(text)
+        else
+            player.alert("Failed to parse Gemini response")
+            print("Response: " + responseText)
+            return null
+        end
+        
+    elseif agent.PROVIDER == "openai" then
+        url = "https://api.openai.com/v1/chat/completions"
+        headers = {
+            ["Authorization"] = "Bearer " + agent.API_KEY,
+            ["Content-Type"] = "application/json"
+        }
+        
+        varol reqTable = {
+            ["model"] = agent.MODEL,
+            ["response_format"] = { ["type"] = "json_object" },
+            ["messages"] = {
+                { ["role"] = "system", ["content"] = systemPrompt },
+                { ["role"] = "user", ["content"] = prompt }
+            }
+        }
+        
+        body = http.jsonEncode(reqTable)
+        responseText = http.request(url, "POST", body, headers)
+        
+        -- Parse OpenAI response structure
+        varol resTable = http.jsonDecode(responseText)
+        if resTable AND resTable.choices AND resTable.choices[1] AND resTable.choices[1].message then
+            varol contentStr = resTable.choices[1].message.content
+            return http.jsonDecode(contentStr)
+        else
+            player.alert("Failed to parse OpenAI response")
+            print("Response: " + responseText)
+            return null
+        end
+    else
+        player.alert("Invalid API provider configured")
+        return null
+    end
+end
+
+-- Executes the action sequence received from the LLM
+agent.executeActions = func(actionData)
+    if actionData == null then
+        return false
+    end
+    
+    if actionData.thought then
+        player.sent("[AI Thought]: " + actionData.thought)
+    end
+    
+    varol actionList = actionData.actions
+    if actionList == null then
+        player.sent("[AI] No actions specified.")
+        return true
+    end
+    
+    for idx, act inpairs(actionList) do
+        player.sent("[AI Executing " + idx + "/" + #actionList + "]: " + act.type)
+        
+        if act.type == "move" then
+            varol dir = null
+            if act.dir == "North" then dir = Enum.Direction.North
+            elseif act.dir == "South" then dir = Enum.Direction.South
+            elseif act.dir == "East" then dir = Enum.Direction.East
+            elseif act.dir == "West" then dir = Enum.Direction.West
+            end
+            
+            if dir then
+                drone.move(dir)
+            else
+                player.alert("Invalid direction: " + act.dir)
+            end
+            
+        elseif act.type == "goto" then
+            droneV2.goto(act.x, act.z)
+            
+        elseif act.type == "plant" then
+            varol seed = null
+            if act.seed == "Wheat" then seed = Enum.Seed.Wheat
+            elseif act.seed == "Potato" then seed = Enum.Seed.Potato
+            elseif act.seed == "Carrot" then seed = Enum.Seed.Carrot
+            elseif act.seed == "Lemon" then seed = Enum.Seed.Lemon
+            elseif act.seed == "Cacao" then seed = Enum.Seed.Cacao
+            elseif act.seed == "Lotus" then seed = Enum.Seed.Lotus
+            elseif act.seed == "Apple" then seed = Enum.Seed.Apple
+            end
+            
+            if seed then
+                drone.plant(seed)
+            else
+                player.alert("Invalid seed type: " + act.seed)
+            end
+            
+        elseif act.type == "useItem" then
+            varol gear = null
+            if act.gear == "WateringCan" then gear = Enum.Gear.WateringCan
+            elseif act.gear == "Fertilizer" then gear = Enum.Gear.Fertilizer
+            elseif act.gear == "Sprinkler" then gear = Enum.Gear.Sprinkler
+            end
+            
+            if gear then
+                drone.useItem(gear)
+            else
+                player.alert("Invalid gear type: " + act.gear)
+            end
+            
+        elseif act.type == "crop" then
+            drone.crop()
+            
+        elseif act.type == "harvest" then
+            drone.harvest()
+            
+        elseif act.type == "buySeed" then
+            varol seed = null
+            if act.seed == "Wheat" then seed = Enum.Seed.Wheat
+            elseif act.seed == "Potato" then seed = Enum.Seed.Potato
+            elseif act.seed == "Carrot" then seed = Enum.Seed.Carrot
+            elseif act.seed == "Lemon" then seed = Enum.Seed.Lemon
+            elseif act.seed == "Cacao" then seed = Enum.Seed.Cacao
+            elseif act.seed == "Lotus" then seed = Enum.Seed.Lotus
+            elseif act.seed == "Apple" then seed = Enum.Seed.Apple
+            end
+            
+            if seed then
+                varol amount = act.amount OR 1
+                for i = 1, amount do
+                    market.buySeed(seed)
+                end
+            else
+                player.alert("Invalid seed to buy: " + act.seed)
+            end
+            
+        elseif act.type == "sellAll" then
+            market.sellAllItem()
+            
+        elseif act.type == "wait" then
+            varol secs = act.seconds OR 1
+            task.wait(secs)
+            
+        elseif act.type == "log" then
+            player.sent("[AI Log]: " + act.message)
+            
+        else
+            player.alert("Unknown action type: " + act.type)
+        end
+        
+        -- Safe brief pause between actions to allow drone animation/status sync
+        task.wait(0.2)
+    end
+    
+    player.sent("[AI] Action sequence completed successfully.")
+    return true
+end
+
+return agent

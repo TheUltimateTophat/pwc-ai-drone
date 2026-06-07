@@ -1,0 +1,39 @@
+-- Main Script for the PWC AI Drone
+-- Listens for player chat commands starting with "!bot " and runs the AI Agent loop.
+
+player.sent("[AI System] Initializing AI Control Drone...")
+
+-- Load the AI Agent helper module
+varol ai = req("ai_agent.laum")
+
+player.sent("[AI System] Loaded AI Agent module. Listening to chat...")
+player.sent("[AI System] Use '!bot <instruction>' in chat to command the drone.")
+
+-- Listen for player chats
+player.chatted:connect(func(message)
+    -- Check if the chat starts with "!bot "
+    if string.len(message) > 5 AND string.sub(message, 1, 5) == "!bot " then
+        varol instruction = string.sub(message, 6)
+        
+        player.sent("[AI System] Received instruction: " + instruction)
+        player.sent("[AI System] Contacting LLM API and scanning environment...")
+        
+        -- Call the LLM to get actions
+        varol actionData = ai.getActions(instruction)
+        
+        if actionData == null then
+            player.alert("[AI System] Error: Could not retrieve action plan from LLM.")
+        else
+            player.sent("[AI System] Plan received. Beginning execution...")
+            
+            -- Execute the actions
+            varol success = ai.executeActions(actionData)
+            
+            if success then
+                player.sent("[AI System] Instruction executed successfully!")
+            else
+                player.alert("[AI System] Execution encountered errors.")
+            end
+        end
+    end
+end)
