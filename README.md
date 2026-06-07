@@ -1,4 +1,4 @@
-# PWC AI Drone Agent 🤖🌾
+# PWC AI Drone Agent
 
 An open-source AI-driven autonomous agent integration for the Roblox game **[Plant with Coding](https://www.roblox.com/games/122761763017872/)** (PWC). 
 
@@ -6,7 +6,7 @@ This project allows you to control your farming drone using natural language dir
 
 ---
 
-## 🚀 How It Works
+## How It Works
 
 ```mermaid
 graph TD
@@ -26,7 +26,7 @@ graph TD
 
 ---
 
-## 🛠️ Installation & Setup
+## Installation & Setup
 
 To get this running on your drone in **Plant with Coding**:
 
@@ -46,7 +46,7 @@ To get this running on your drone in **Plant with Coding**:
 
 ---
 
-## 🎮 How to Use
+## How to Use
 
 Equip the `main_agent.lau` script onto your drone and run it. The console/chat will alert you when it's listening.
 
@@ -60,7 +60,7 @@ Type in chat:
 
 ---
 
-## 📁 Repository Structure
+## Repository Structure
 
 - `ai_agent.laum`: The module script carrying out state serialization, HTTP requests, and the action loop execution.
 - `main_agent.lau`: The main runner script that binds to the `player.chatted` listener and passes instructions to the agent.
@@ -68,14 +68,14 @@ Type in chat:
 
 ---
 
-## ⚠️ Important Notices
+## Important Notices
 
 - **API Limits:** public servers restrict HTTP traffic to 70 requests/minute (200 requests/minute on private servers). The agent is designed to run batch actions sequentially to save on API overhead.
 - **Safety:** Do **not** commit your raw API key back to public GitHub repositories! 
 
 ---
 
-## 📄 License
+## License
 
 This project is licensed under the MIT License. See [LICENSE](LICENSE) for details.
 
